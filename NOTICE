@@ -1,0 +1,14 @@
+Attribution Notice
+
+This repository contains an educational C11 terminal text editor inspired by:
+
+1. kilo by Salvatore Sanfilippo (antirez)
+   License: BSD-2-Clause
+
+2. Build Your Own Text Editor tutorial by snaptoken (Paige Ruten)
+   License: Creative Commons Attribution 4.0 International (CC-BY-4.0)
+   https://creativecommons.org/licenses/by/4.0/
+
+Buffer management, syntax highlighting, incremental search, atomic file writes,
+and POSIX termios integration have been structured cleanly into separate modules
+for headless automated testing alongside interactive terminal execution.
