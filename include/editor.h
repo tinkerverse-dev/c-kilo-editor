@@ -108,6 +108,8 @@ void term_disable_raw_mode(EditorConfig *E);
 int term_get_window_size(int *rows, int *cols);
 int term_read_key(int fd);
 void term_refresh_screen(EditorConfig *E);
+int term_find_prompt_fd(EditorConfig *E, int fd, int refresh);
+int term_find_prompt(EditorConfig *E);
 void term_run_loop(EditorConfig *E);
 
 #endif

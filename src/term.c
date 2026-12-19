@@ -137,6 +137,119 @@ void term_refresh_screen(EditorConfig *E) {
     }
 }
 
+static void search_from_saved(
+    EditorConfig *E,
+    size_t saved_cx,
+    size_t saved_cy,
+    size_t saved_coloff,
+    size_t saved_rowoff,
+    const char *query
+) {
+    if (query[0] == '\0' || E->numrows == 0U) {
+        editor_clear_search(E);
+        E->cx = saved_cx;
+        E->cy = saved_cy;
+        E->coloff = saved_coloff;
+        E->rowoff = saved_rowoff;
+        editor_scroll(E);
+        return;
+    }
+    E->cy = (saved_cy == 0U) ? (E->numrows - 1U) : (saved_cy - 1U);
+    if (!editor_find_next(E, query, 1)) {
+        editor_clear_search(E);
+        E->cx = saved_cx;
+        E->cy = saved_cy;
+        E->coloff = saved_coloff;
+        E->rowoff = saved_rowoff;
+    }
+    editor_scroll(E);
+}
+
+int term_find_prompt_fd(EditorConfig *E, int fd, int refresh) {
+    size_t saved_cx = E->cx;
+    size_t saved_cy = E->cy;
+    size_t saved_coloff = E->coloff;
+    size_t saved_rowoff = E->rowoff;
+    char query[96];
+    size_t qlen = 0U;
+    query[0] = '\0';
+
+    for (;;) {
+        char status[128];
+        (void)snprintf(status, sizeof(status), "Search: %s (ESC/Arrows/Enter)", query);
+        editor_set_status(E, status);
+        if (refresh) {
+            term_refresh_screen(E);
+        }
+        int c = term_read_key(fd);
+        if (c < 0) {
+            editor_clear_search(E);
+            E->cx = saved_cx;
+            E->cy = saved_cy;
+            E->coloff = saved_coloff;
+            E->rowoff = saved_rowoff;
+            editor_set_status(E, "");
+            return -1;
+        }
+        if (c == 0) {
+            struct pollfd pfd;
+            pfd.fd = fd;
+            pfd.events = POLLIN;
+            pfd.revents = 0;
+            if (poll(&pfd, 1, 0) < 0 || (pfd.revents & (POLLHUP | POLLERR | POLLNVAL)) != 0) {
+                editor_clear_search(E);
+                E->cx = saved_cx;
+                E->cy = saved_cy;
+                E->coloff = saved_coloff;
+                E->rowoff = saved_rowoff;
+                editor_set_status(E, "");
+                return -1;
+            }
+            continue;
+        }
+        if (c == '\r') {
+            editor_clear_search(E);
+            editor_set_status(E, "");
+            return 0;
+        }
+        if (c == '\x1b' || c == ('c' & 0x1f) || c == ('q' & 0x1f)) {
+            editor_clear_search(E);
+            E->cx = saved_cx;
+            E->cy = saved_cy;
+            E->coloff = saved_coloff;
+            E->rowoff = saved_rowoff;
+            editor_set_status(E, "Search canceled");
+            return 0;
+        }
+        if (c == KEY_ARROW_RIGHT || c == KEY_ARROW_DOWN) {
+            if (qlen > 0U) {
+                (void)editor_find_next(E, query, 1);
+                editor_scroll(E);
+            }
+        } else if (c == KEY_ARROW_LEFT || c == KEY_ARROW_UP) {
+            if (qlen > 0U) {
+                (void)editor_find_next(E, query, -1);
+                editor_scroll(E);
+            }
+        } else if (c == KEY_BACKSPACE_CODE || c == ('h' & 0x1f) || c == KEY_DEL) {
+            if (qlen > 0U) {
+                query[--qlen] = '\0';
+                search_from_saved(E, saved_cx, saved_cy, saved_coloff, saved_rowoff, query);
+            }
+        } else if ((c >= 32 && c < 127) || (c >= 128 && c <= 255)) {
+            if (qlen + 1U < sizeof(query)) {
+                query[qlen++] = (char)c;
+                query[qlen] = '\0';
+                search_from_saved(E, saved_cx, saved_cy, saved_coloff, saved_rowoff, query);
+            }
+        }
+    }
+}
+
+int term_find_prompt(EditorConfig *E) {
+    return term_find_prompt_fd(E, STDIN_FILENO, 1);
+}
+
 void term_run_loop(EditorConfig *E) {
     if (term_enable_raw_mode(E) != 0) {
         return;
@@ -164,6 +277,10 @@ void term_run_loop(EditorConfig *E) {
             }
         } else if (c == ('s' & 0x1f)) {
             (void)editor_save(E);
+        } else if (c == ('f' & 0x1f)) {
+            if (term_find_prompt(E) < 0) {
+                break;
+            }
         } else if (c == '\r') {
             editor_insert_newline(E);
         } else if (c == KEY_BACKSPACE_CODE || c == ('h' & 0x1f)) {

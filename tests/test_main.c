@@ -307,6 +307,84 @@ static void test_headless_term_key_parser_and_renderer(void) {
     editor_free(&E);
 }
 
+static void test_interactive_ctrl_f_prompt(void) {
+    EditorConfig E;
+    editor_init(&E);
+    E.screenrows = 3;
+    E.screencols = 40;
+    editor_select_syntax_highlight(&E, "main.c");
+    editor_insert_row(&E, 0U, "int alpha = 1;", 14U);
+    editor_insert_row(&E, 1U, "int beta = 2;", 13U);
+    editor_insert_row(&E, 2U, "int alpha_two = 3;", 18U);
+    editor_insert_row(&E, 3U, "int gamma = 4;", 14U);
+
+    /* Case 1: incremental match on current row, ArrowDown next, ArrowUp prev, Enter confirm */
+    E.cx = 0U;
+    E.cy = 0U;
+    E.rowoff = 0U;
+    E.coloff = 0U;
+    int fds[2];
+    assert(pipe(fds) == 0);
+    const char *seq1 = "alpha\x1b[B\x1b[A\r";
+    size_t len1 = strlen(seq1);
+    assert(write(fds[1], seq1, len1) == (ssize_t)len1);
+    close(fds[1]);
+    assert(term_find_prompt_fd(&E, fds[0], 0) == 0);
+    close(fds[0]);
+    assert(E.cy == 0U && E.cx == 4U);
+    assert(E.last_match_row == -1);
+    assert(E.row[0].hl[4] != HL_MATCH);
+
+    /* Step forward to second match with ArrowDown and confirm */
+    assert(pipe(fds) == 0);
+    const char *seq1b = "alpha\x1b[B\r";
+    size_t len1b = strlen(seq1b);
+    assert(write(fds[1], seq1b, len1b) == (ssize_t)len1b);
+    close(fds[1]);
+    assert(term_find_prompt_fd(&E, fds[0], 0) == 0);
+    close(fds[0]);
+    assert(E.cy == 2U && E.cx == 4U);
+    assert(E.last_match_row == -1);
+    assert(E.row[2].hl[4] != HL_MATCH);
+
+    /* Case 2: typing + Backspace narrowing/widening + ESC cancel restores cursor and viewport */
+    E.cy = 3U;
+    E.cx = 6U;
+    E.rowoff = 1U;
+    E.coloff = 0U;
+    assert(pipe(fds) == 0);
+    const char *seq2 = "alphx\x7f\x1b";
+    size_t len2 = strlen(seq2);
+    assert(write(fds[1], seq2, len2) == (ssize_t)len2);
+    close(fds[1]);
+    assert(term_find_prompt_fd(&E, fds[0], 0) == 0);
+    close(fds[0]);
+    assert(E.cy == 3U && E.cx == 6U);
+    assert(E.rowoff == 1U && E.coloff == 0U);
+    assert(E.last_match_row == -1);
+    assert(strcmp(E.statusmsg, "Search canceled") == 0);
+    assert(E.row[0].hl[4] != HL_MATCH && E.row[2].hl[4] != HL_MATCH);
+
+    /* Case 3: abrupt pipe EOF / POLLHUP mid-prompt returns -1 and restores cursor cleanly */
+    E.cy = 1U;
+    E.cx = 2U;
+    E.rowoff = 0U;
+    E.coloff = 0U;
+    assert(pipe(fds) == 0);
+    const char *seq3 = "gam";
+    size_t len3 = strlen(seq3);
+    assert(write(fds[1], seq3, len3) == (ssize_t)len3);
+    close(fds[1]);
+    assert(term_find_prompt_fd(&E, fds[0], 0) == -1);
+    close(fds[0]);
+    assert(E.cy == 1U && E.cx == 2U);
+    assert(E.rowoff == 0U && E.coloff == 0U);
+    assert(E.last_match_row == -1);
+    assert(E.row[3].hl[4] != HL_MATCH);
+
+    editor_free(&E);
+}
+
 int main(void) {
     test_buffer_edit_split_merge_long_and_utf8();
     test_tabs_and_cx_rx_mapping();
@@ -315,6 +393,7 @@ int main(void) {
     test_incremental_search_restore_and_tab_cursor();
     test_atomic_io_crlf_errors_and_dirty_quit();
     test_headless_term_key_parser_and_renderer();
-    printf("c-kilo-editor: 7/7 headless test suites passed\n");
+    test_interactive_ctrl_f_prompt();
+    printf("c-kilo-editor: 8/8 headless test suites passed\n");
     return 0;
 }
