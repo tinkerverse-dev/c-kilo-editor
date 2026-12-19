@@ -7,6 +7,7 @@
 #include "editor.h"
 
 #include <errno.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -144,7 +145,17 @@ void term_run_loop(EditorConfig *E) {
     for (;;) {
         term_refresh_screen(E);
         int c = term_read_key(STDIN_FILENO);
+        if (c < 0) {
+            break;
+        }
         if (c == 0) {
+            struct pollfd pfd;
+            pfd.fd = STDIN_FILENO;
+            pfd.events = POLLIN;
+            pfd.revents = 0;
+            if (poll(&pfd, 1, 0) < 0 || (pfd.revents & (POLLHUP | POLLERR | POLLNVAL)) != 0) {
+                break;
+            }
             continue;
         }
         if (c == ('q' & 0x1f)) {
@@ -158,13 +169,15 @@ void term_run_loop(EditorConfig *E) {
         } else if (c == KEY_BACKSPACE_CODE || c == ('h' & 0x1f)) {
             editor_del_char(E);
         } else if (c == KEY_DEL) {
-            editor_move_cursor(E, KEY_ARROW_RIGHT);
-            editor_del_char(E);
+            if (E->cy < E->numrows && !(E->cy + 1U == E->numrows && E->cx == E->row[E->cy].size)) {
+                editor_move_cursor(E, KEY_ARROW_RIGHT);
+                editor_del_char(E);
+            }
         } else if (c == KEY_ARROW_LEFT || c == KEY_ARROW_RIGHT || c == KEY_ARROW_UP
                    || c == KEY_ARROW_DOWN || c == KEY_HOME || c == KEY_END
                    || c == KEY_PAGE_UP || c == KEY_PAGE_DOWN) {
             editor_move_cursor(E, c);
-        } else if (c >= 32 && c < 127) {
+        } else if (c == '\t' || (c >= 32 && c < 127) || (c >= 128 && c <= 255)) {
             editor_insert_char(E, c);
         }
     }

@@ -232,11 +232,13 @@ static void test_atomic_io_crlf_errors_and_dirty_quit(void) {
     assert(E.dirty == 0 && editor_request_quit(&E) == 1);
     editor_free(&E);
 
-    /* Reopen atomically saved file and confirm persisted content */
+    /* Reopen atomically saved file and verify second open replaces rows instead of appending */
     EditorConfig E2;
     editor_init(&E2);
     assert(editor_open(&E2, path) == 0);
     assert(E2.numrows == 2U && strcmp(E2.row[0].chars, "  int a = 1;") == 0);
+    assert(editor_open(&E2, path) == 0);
+    assert(E2.numrows == 2U && E2.cx == 0U && E2.cy == 0U && E2.dirty == 0);
     editor_free(&E2);
     unlink(path);
 }
@@ -283,6 +285,25 @@ static void test_headless_term_key_parser_and_renderer(void) {
     assert(strstr(frame, "~\x1b[K\r\n") != NULL);
     assert(strstr(frame, "ready") != NULL);
     assert(strstr(frame, "\x1b[1;8H") != NULL);
+
+    /* Long (>256B) filename truncates status bar safely without stack over-read and preserves cursor sequence */
+    char longname[300];
+    memset(longname, 'x', 280U);
+    longname[280] = '\0';
+    free(E.filename);
+    E.filename = strdup(longname);
+    assert(E.filename != NULL);
+    size_t n_long = editor_render_frame(&E, frame, sizeof(frame));
+    assert(n_long > 0U && strstr(frame, "\x1b[1;8H\x1b[?25h") != NULL);
+
+    /* Inserting row above active search match keeps last_match_row synchronized for clear_search */
+    assert(editor_find_next(&E, "42", 1) == 1);
+    assert(E.last_match_row == 0);
+    editor_insert_row(&E, 0U, "int top = 0;", 12U);
+    assert(E.last_match_row == 1);
+    editor_clear_search(&E);
+    assert(E.row[1].hl[7] == HL_NUMBER);
+
     editor_free(&E);
 }
 

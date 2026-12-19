@@ -119,6 +119,9 @@ void editor_insert_row(EditorConfig *E, size_t at, const char *s, size_t len) {
         E->row[at].chars[len] = '\0';
     }
     E->numrows++;
+    if (E->last_match_row >= (int)at) {
+        E->last_match_row++;
+    }
     editor_update_row(E, &E->row[at]);
     if (at + 1U < E->numrows) {
         editor_update_syntax(E, &E->row[at + 1U]);
@@ -329,13 +332,29 @@ void editor_scroll(EditorConfig *E) {
 }
 
 int editor_open(EditorConfig *E, const char *filename) {
-    if (filename == NULL) {
+    if (E == NULL || filename == NULL) {
         return -1;
     }
     FILE *fp = fopen(filename, "r");
     if (fp == NULL) {
         return -1;
     }
+
+    for (size_t i = 0U; i < E->numrows; i++) {
+        free(E->row[i].chars);
+        free(E->row[i].render);
+        free(E->row[i].hl);
+    }
+    free(E->row);
+    E->row = NULL;
+    E->numrows = 0U;
+    E->cx = 0U;
+    E->cy = 0U;
+    E->rx = 0U;
+    E->rowoff = 0U;
+    E->coloff = 0U;
+    E->last_match_row = -1;
+    E->quit_times = KILO_QUIT_TIMES;
 
     free(E->filename);
     E->filename = strdup(filename);
@@ -543,16 +562,27 @@ size_t editor_render_frame(EditorConfig *E, char *out, size_t cap) {
         append_fmt(out, cap, &pos, eol, strlen(eol));
     }
 
-    char footer[256];
-    size_t cur_row = (E->cy >= E->rowoff) ? (E->cy - E->rowoff + 1U) : 1U;
-    size_t cur_col = (E->rx >= E->coloff) ? (E->rx - E->coloff + 1U) : 1U;
-    int flen = snprintf(footer, sizeof(footer),
-                        "\x1b[7m%s%s | %s\x1b[m\x1b[K\x1b[%zu;%zuH\x1b[?25h",
+    char status[256];
+    int slen = snprintf(status, sizeof(status), "%s%s | %s",
                         E->filename != NULL ? E->filename : "[No Name]",
                         E->dirty > 0 ? " (modified)" : "",
-                        E->statusmsg, cur_row, cur_col);
-    if (flen > 0) {
-        append_fmt(out, cap, &pos, footer, (size_t)flen);
+                        E->statusmsg);
+    if (slen > 0) {
+        size_t actual = ((size_t)slen >= sizeof(status)) ? (sizeof(status) - 1U) : (size_t)slen;
+        const char *inv_on = "\x1b[7m";
+        const char *inv_off = "\x1b[m\x1b[K";
+        append_fmt(out, cap, &pos, inv_on, strlen(inv_on));
+        append_fmt(out, cap, &pos, status, actual);
+        append_fmt(out, cap, &pos, inv_off, strlen(inv_off));
+    }
+
+    char cursor_seq[64];
+    size_t cur_row = (E->cy >= E->rowoff) ? (E->cy - E->rowoff + 1U) : 1U;
+    size_t cur_col = (E->rx >= E->coloff) ? (E->rx - E->coloff + 1U) : 1U;
+    int clen = snprintf(cursor_seq, sizeof(cursor_seq), "\x1b[%zu;%zuH\x1b[?25h", cur_row, cur_col);
+    if (clen > 0) {
+        size_t actual_c = ((size_t)clen >= sizeof(cursor_seq)) ? (sizeof(cursor_seq) - 1U) : (size_t)clen;
+        append_fmt(out, cap, &pos, cursor_seq, actual_c);
     }
     return pos;
 }
