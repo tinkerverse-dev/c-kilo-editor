@@ -55,6 +55,7 @@ void editor_update_syntax(EditorConfig *E, EditorRow *row) {
     }
 
     if (E->syntax == NULL) {
+        row->hl_open_comment = 0;
         return;
     }
 
@@ -77,7 +78,7 @@ void editor_update_syntax(EditorConfig *E, EditorRow *row) {
         unsigned char prev_hl = (i > 0U) ? row->hl[i - 1U] : (unsigned char)HL_NORMAL;
 
         if (scs_len > 0U && !in_string && !in_comment) {
-            if (strncmp(&row->render[i], scs, scs_len) == 0) {
+            if (i + scs_len <= row->rsize && strncmp(&row->render[i], scs, scs_len) == 0) {
                 memset(&row->hl[i], HL_COMMENT, row->rsize - i);
                 break;
             }
@@ -86,7 +87,7 @@ void editor_update_syntax(EditorConfig *E, EditorRow *row) {
         if (mcs_len > 0U && mce_len > 0U && !in_string) {
             if (in_comment) {
                 row->hl[i] = HL_MLCOMMENT;
-                if (strncmp(&row->render[i], mce, mce_len) == 0) {
+                if (i + mce_len <= row->rsize && strncmp(&row->render[i], mce, mce_len) == 0) {
                     memset(&row->hl[i], HL_MLCOMMENT, mce_len);
                     i += mce_len;
                     in_comment = 0;
@@ -95,7 +96,7 @@ void editor_update_syntax(EditorConfig *E, EditorRow *row) {
                 }
                 i++;
                 continue;
-            } else if (strncmp(&row->render[i], mcs, mcs_len) == 0) {
+            } else if (i + mcs_len <= row->rsize && strncmp(&row->render[i], mcs, mcs_len) == 0) {
                 memset(&row->hl[i], HL_MLCOMMENT, mcs_len);
                 i += mcs_len;
                 in_comment = 1;
@@ -191,23 +192,25 @@ int editor_syntax_to_color(int hl) {
 
 void editor_select_syntax_highlight(EditorConfig *E, const char *filename) {
     E->syntax = NULL;
-    if (filename == NULL) {
-        return;
-    }
-    const char *ext = strrchr(filename, '.');
-    size_t entries = sizeof(HLDB) / sizeof(HLDB[0]);
-    for (size_t j = 0U; j < entries; j++) {
-        const EditorSyntax *s = &HLDB[j];
-        for (size_t i = 0U; s->filematch[i] != NULL; i++) {
-            int is_ext = (s->filematch[i][0] == '.');
-            if ((is_ext && ext != NULL && strcmp(ext, s->filematch[i]) == 0)
-                || (!is_ext && strstr(filename, s->filematch[i]) != NULL)) {
-                E->syntax = s;
-                for (size_t r = 0U; r < E->numrows; r++) {
-                    editor_update_syntax(E, &E->row[r]);
+    if (filename != NULL) {
+        const char *ext = strrchr(filename, '.');
+        size_t entries = sizeof(HLDB) / sizeof(HLDB[0]);
+        for (size_t j = 0U; j < entries; j++) {
+            const EditorSyntax *s = &HLDB[j];
+            for (size_t i = 0U; s->filematch[i] != NULL; i++) {
+                int is_ext = (s->filematch[i][0] == '.');
+                if ((is_ext && ext != NULL && strcmp(ext, s->filematch[i]) == 0)
+                    || (!is_ext && strstr(filename, s->filematch[i]) != NULL)) {
+                    E->syntax = s;
+                    break;
                 }
-                return;
+            }
+            if (E->syntax != NULL) {
+                break;
             }
         }
+    }
+    for (size_t r = 0U; r < E->numrows; r++) {
+        editor_update_syntax(E, &E->row[r]);
     }
 }

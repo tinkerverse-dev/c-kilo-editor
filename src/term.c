@@ -74,8 +74,14 @@ int term_read_key(int fd) {
             if (seq[1] >= '0' && seq[1] <= '9') {
                 if (read(fd, &seq[2], 1U) == 1 && seq[2] == '~') {
                     switch (seq[1]) {
+                        case '1':
+                        case '7':
+                            return KEY_HOME;
                         case '3':
                             return KEY_DEL;
+                        case '4':
+                        case '8':
+                            return KEY_END;
                         case '5':
                             return KEY_PAGE_UP;
                         case '6':
@@ -94,9 +100,22 @@ int term_read_key(int fd) {
                         return KEY_ARROW_RIGHT;
                     case 'D':
                         return KEY_ARROW_LEFT;
+                    case 'H':
+                        return KEY_HOME;
+                    case 'F':
+                        return KEY_END;
                     default:
                         break;
                 }
+            }
+        } else if (seq[0] == 'O') {
+            switch (seq[1]) {
+                case 'H':
+                    return KEY_HOME;
+                case 'F':
+                    return KEY_END;
+                default:
+                    break;
             }
         }
         return '\x1b';
@@ -105,22 +124,16 @@ int term_read_key(int fd) {
 }
 
 void term_refresh_screen(EditorConfig *E) {
-    char frame[16384];
-    size_t pos = 0U;
-    pos += (size_t)snprintf(frame + pos, sizeof(frame) - pos, "\x1b[?25l\x1b[H");
-    for (int y = 0; y < E->screenrows && pos + 256U < sizeof(frame); y++) {
-        size_t filerow = (size_t)y + E->rowoff;
-        if (filerow >= E->numrows) {
-            pos += (size_t)snprintf(frame + pos, sizeof(frame) - pos, "~\x1b[K\r\n");
-        } else {
-            const EditorRow *r = &E->row[filerow];
-            size_t len = (r->rsize > (size_t)E->screencols) ? (size_t)E->screencols : r->rsize;
-            pos += (size_t)snprintf(frame + pos, sizeof(frame) - pos, "%.*s\x1b[K\r\n", (int)len, r->render);
+    char frame[32768];
+    size_t pos = editor_render_frame(E, frame, sizeof(frame));
+    size_t written = 0U;
+    while (written < pos) {
+        ssize_t n = write(STDOUT_FILENO, frame + written, pos - written);
+        if (n <= 0) {
+            break;
         }
+        written += (size_t)n;
     }
-    pos += (size_t)snprintf(frame + pos, sizeof(frame) - pos, "\x1b[7m%s | %s\x1b[m\x1b[K\x1b[?25h",
-                            E->filename != NULL ? E->filename : "[No Name]", E->statusmsg);
-    (void)write(STDOUT_FILENO, frame, pos);
 }
 
 void term_run_loop(EditorConfig *E) {
@@ -144,6 +157,13 @@ void term_run_loop(EditorConfig *E) {
             editor_insert_newline(E);
         } else if (c == KEY_BACKSPACE_CODE || c == ('h' & 0x1f)) {
             editor_del_char(E);
+        } else if (c == KEY_DEL) {
+            editor_move_cursor(E, KEY_ARROW_RIGHT);
+            editor_del_char(E);
+        } else if (c == KEY_ARROW_LEFT || c == KEY_ARROW_RIGHT || c == KEY_ARROW_UP
+                   || c == KEY_ARROW_DOWN || c == KEY_HOME || c == KEY_END
+                   || c == KEY_PAGE_UP || c == KEY_PAGE_DOWN) {
+            editor_move_cursor(E, c);
         } else if (c >= 32 && c < 127) {
             editor_insert_char(E, c);
         }

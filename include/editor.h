@@ -53,6 +53,7 @@ typedef struct {
     EditorRow *row;
     int dirty;
     int quit_times;
+    int last_match_row;
     char *filename;
     char statusmsg[128];
     const EditorSyntax *syntax;
@@ -84,13 +85,18 @@ void editor_row_del_char(EditorConfig *E, EditorRow *row, size_t at);
 void editor_insert_char(EditorConfig *E, int c);
 void editor_insert_newline(EditorConfig *E);
 void editor_del_char(EditorConfig *E);
+void editor_move_cursor(EditorConfig *E, int key);
+void editor_scroll(EditorConfig *E);
 
 int editor_open(EditorConfig *E, const char *filename);
 int editor_save(EditorConfig *E);
 int editor_request_quit(EditorConfig *E);
 
 int editor_find_next(EditorConfig *E, const char *query, int direction);
+void editor_clear_search(EditorConfig *E);
 size_t editor_row_cx_to_rx(const EditorRow *row, size_t cx);
+size_t editor_row_rx_to_cx(const EditorRow *row, size_t rx);
+size_t editor_render_frame(EditorConfig *E, char *out, size_t cap);
 void editor_set_status(EditorConfig *E, const char *msg);
 
 void editor_select_syntax_highlight(EditorConfig *E, const char *filename);

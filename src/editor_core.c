@@ -13,6 +13,7 @@ void editor_init(EditorConfig *E) {
     E->screenrows = 24;
     E->screencols = 80;
     E->quit_times = KILO_QUIT_TIMES;
+    E->last_match_row = -1;
 }
 
 void editor_free(EditorConfig *E) {
@@ -29,6 +30,7 @@ void editor_free(EditorConfig *E) {
     E->row = NULL;
     E->filename = NULL;
     E->numrows = 0U;
+    E->last_match_row = -1;
 }
 
 void editor_set_status(EditorConfig *E, const char *msg) {
@@ -74,6 +76,21 @@ size_t editor_row_cx_to_rx(const EditorRow *row, size_t cx) {
     return rx;
 }
 
+size_t editor_row_rx_to_cx(const EditorRow *row, size_t rx) {
+    size_t cur_rx = 0U;
+    size_t cx = 0U;
+    for (cx = 0U; cx < row->size; cx++) {
+        if (row->chars[cx] == '\t') {
+            cur_rx += (KILO_TAB_STOP - 1U) - (cur_rx % KILO_TAB_STOP);
+        }
+        cur_rx++;
+        if (cur_rx > rx) {
+            return cx;
+        }
+    }
+    return cx;
+}
+
 void editor_insert_row(EditorConfig *E, size_t at, const char *s, size_t len) {
     if (at > E->numrows) {
         return;
@@ -103,6 +120,9 @@ void editor_insert_row(EditorConfig *E, size_t at, const char *s, size_t len) {
     }
     E->numrows++;
     editor_update_row(E, &E->row[at]);
+    if (at + 1U < E->numrows) {
+        editor_update_syntax(E, &E->row[at + 1U]);
+    }
     E->dirty++;
 }
 
@@ -117,6 +137,14 @@ void editor_del_row(EditorConfig *E, size_t at) {
     E->numrows--;
     for (size_t j = at; j < E->numrows; j++) {
         E->row[j].idx = (int)j;
+    }
+    if (E->last_match_row == (int)at) {
+        E->last_match_row = -1;
+    } else if (E->last_match_row > (int)at) {
+        E->last_match_row--;
+    }
+    if (at < E->numrows) {
+        editor_update_syntax(E, &E->row[at]);
     }
     E->dirty++;
 }
@@ -170,6 +198,16 @@ void editor_insert_char(EditorConfig *E, int c) {
 }
 
 void editor_insert_newline(EditorConfig *E) {
+    if (E->cy >= E->numrows) {
+        editor_insert_row(E, E->numrows, "", 0U);
+        E->cy = E->numrows;
+        E->cx = 0U;
+        E->quit_times = KILO_QUIT_TIMES;
+        return;
+    }
+    if (E->cx > E->row[E->cy].size) {
+        E->cx = E->row[E->cy].size;
+    }
     if (E->cx == 0U) {
         editor_insert_row(E, E->cy, "", 0U);
     } else {
@@ -213,15 +251,95 @@ void editor_del_char(EditorConfig *E) {
     E->quit_times = KILO_QUIT_TIMES;
 }
 
-int editor_open(EditorConfig *E, const char *filename) {
-    free(E->filename);
-    E->filename = strdup(filename);
-    editor_select_syntax_highlight(E, filename);
+void editor_move_cursor(EditorConfig *E, int key) {
+    const EditorRow *row = (E->cy < E->numrows) ? &E->row[E->cy] : NULL;
+    switch (key) {
+        case KEY_ARROW_LEFT:
+            if (E->cx > 0U) {
+                E->cx--;
+            } else if (E->cy > 0U) {
+                E->cy--;
+                E->cx = E->row[E->cy].size;
+            }
+            break;
+        case KEY_ARROW_RIGHT:
+            if (row != NULL && E->cx < row->size) {
+                E->cx++;
+            } else if (row != NULL && E->cx == row->size && E->cy + 1U <= E->numrows) {
+                E->cy++;
+                E->cx = 0U;
+            }
+            break;
+        case KEY_ARROW_UP:
+            if (E->cy > 0U) {
+                E->cy--;
+            }
+            break;
+        case KEY_ARROW_DOWN:
+            if (E->cy < E->numrows) {
+                E->cy++;
+            }
+            break;
+        case KEY_HOME:
+            E->cx = 0U;
+            break;
+        case KEY_END:
+            if (row != NULL) {
+                E->cx = row->size;
+            }
+            break;
+        case KEY_PAGE_UP: {
+            size_t step = (E->screenrows > 0) ? (size_t)E->screenrows : 1U;
+            E->cy = (E->cy > step) ? (E->cy - step) : 0U;
+            break;
+        }
+        case KEY_PAGE_DOWN: {
+            size_t step = (E->screenrows > 0) ? (size_t)E->screenrows : 1U;
+            E->cy = (E->cy + step < E->numrows) ? (E->cy + step) : E->numrows;
+            break;
+        }
+        default:
+            break;
+    }
 
+    row = (E->cy < E->numrows) ? &E->row[E->cy] : NULL;
+    size_t rowlen = (row != NULL) ? row->size : 0U;
+    if (E->cx > rowlen) {
+        E->cx = rowlen;
+    }
+}
+
+void editor_scroll(EditorConfig *E) {
+    E->rx = 0U;
+    if (E->cy < E->numrows) {
+        E->rx = editor_row_cx_to_rx(&E->row[E->cy], E->cx);
+    }
+    if (E->cy < E->rowoff) {
+        E->rowoff = E->cy;
+    }
+    if (E->screenrows > 0 && E->cy >= E->rowoff + (size_t)E->screenrows) {
+        E->rowoff = E->cy - (size_t)E->screenrows + 1U;
+    }
+    if (E->rx < E->coloff) {
+        E->coloff = E->rx;
+    }
+    if (E->screencols > 0 && E->rx >= E->coloff + (size_t)E->screencols) {
+        E->coloff = E->rx - (size_t)E->screencols + 1U;
+    }
+}
+
+int editor_open(EditorConfig *E, const char *filename) {
+    if (filename == NULL) {
+        return -1;
+    }
     FILE *fp = fopen(filename, "r");
     if (fp == NULL) {
         return -1;
     }
+
+    free(E->filename);
+    E->filename = strdup(filename);
+    editor_select_syntax_highlight(E, filename);
 
     char *line = NULL;
     size_t linecap = 0U;
@@ -261,7 +379,7 @@ static char *editor_rows_to_string(const EditorConfig *E, size_t *buflen) {
 }
 
 int editor_save(EditorConfig *E) {
-    if (E->filename == NULL) {
+    if (E->filename == NULL || E->filename[0] == '\0') {
         return -1;
     }
     size_t len = 0U;
@@ -323,32 +441,118 @@ int editor_request_quit(EditorConfig *E) {
     return 1;
 }
 
+void editor_clear_search(EditorConfig *E) {
+    if (E->last_match_row >= 0 && (size_t)E->last_match_row < E->numrows) {
+        editor_update_syntax(E, &E->row[E->last_match_row]);
+    }
+    E->last_match_row = -1;
+}
+
 int editor_find_next(EditorConfig *E, const char *query, int direction) {
     if (query == NULL || query[0] == '\0' || E->numrows == 0U) {
         return 0;
     }
+    editor_clear_search(E);
+
     int dir = (direction < 0) ? -1 : 1;
-    size_t current = E->cy;
+    size_t current = (E->cy < E->numrows) ? E->cy : 0U;
     size_t qlen = strlen(query);
 
     for (size_t step = 0U; step < E->numrows; step++) {
-        if (step > 0U || dir > 0) {
-            current = (dir > 0) ? ((current + 1U) % E->numrows) : ((current == 0U) ? (E->numrows - 1U) : (current - 1U));
-        } else {
-            current = (current == 0U) ? (E->numrows - 1U) : (current - 1U);
+        current = (dir > 0) ? ((current + 1U) % E->numrows)
+                            : ((current == 0U) ? (E->numrows - 1U) : (current - 1U));
+        EditorRow *row = &E->row[current];
+        if (row->render == NULL || row->hl == NULL) {
+            continue;
         }
-        const EditorRow *row = &E->row[current];
         const char *hit = strstr(row->render, query);
         if (hit != NULL) {
             E->cy = current;
             size_t rx = (size_t)(hit - row->render);
-            E->cx = rx;
             E->rx = rx;
+            E->cx = editor_row_rx_to_cx(row, rx);
             for (size_t k = 0U; k < qlen && rx + k < row->rsize; k++) {
                 row->hl[rx + k] = HL_MATCH;
             }
+            E->last_match_row = (int)current;
             return 1;
         }
     }
     return 0;
+}
+
+static void append_fmt(char *out, size_t cap, size_t *pos, const char *s, size_t len) {
+    if (*pos + len >= cap) {
+        return;
+    }
+    memcpy(out + *pos, s, len);
+    *pos += len;
+    out[*pos] = '\0';
+}
+
+size_t editor_render_frame(EditorConfig *E, char *out, size_t cap) {
+    if (E == NULL || out == NULL || cap < 64U) {
+        return 0U;
+    }
+    editor_scroll(E);
+    size_t pos = 0U;
+    out[0] = '\0';
+
+    const char *hdr = "\x1b[?25l\x1b[H";
+    append_fmt(out, cap, &pos, hdr, strlen(hdr));
+
+    for (int y = 0; y < E->screenrows && pos + 128U < cap; y++) {
+        size_t filerow = (size_t)y + E->rowoff;
+        if (filerow >= E->numrows) {
+            const char *tilde = "~\x1b[K\r\n";
+            append_fmt(out, cap, &pos, tilde, strlen(tilde));
+            continue;
+        }
+        const EditorRow *r = &E->row[filerow];
+        size_t len = (r->rsize > E->coloff) ? (r->rsize - E->coloff) : 0U;
+        if (len > (size_t)E->screencols) {
+            len = (size_t)E->screencols;
+        }
+        int cur_color = -1;
+        for (size_t j = 0U; j < len && pos + 64U < cap; j++) {
+            unsigned char hl = (r->hl != NULL) ? r->hl[E->coloff + j] : (unsigned char)HL_NORMAL;
+            if (hl == HL_NORMAL) {
+                if (cur_color != -1) {
+                    const char *rst = "\x1b[39m";
+                    append_fmt(out, cap, &pos, rst, strlen(rst));
+                    cur_color = -1;
+                }
+            } else {
+                int color = editor_syntax_to_color(hl);
+                if (color != cur_color) {
+                    char cbuf[16];
+                    int clen = snprintf(cbuf, sizeof(cbuf), "\x1b[%dm", color);
+                    if (clen > 0) {
+                        append_fmt(out, cap, &pos, cbuf, (size_t)clen);
+                    }
+                    cur_color = color;
+                }
+            }
+            append_fmt(out, cap, &pos, &r->render[E->coloff + j], 1U);
+        }
+        if (cur_color != -1) {
+            const char *rst = "\x1b[39m";
+            append_fmt(out, cap, &pos, rst, strlen(rst));
+        }
+        const char *eol = "\x1b[K\r\n";
+        append_fmt(out, cap, &pos, eol, strlen(eol));
+    }
+
+    char footer[256];
+    size_t cur_row = (E->cy >= E->rowoff) ? (E->cy - E->rowoff + 1U) : 1U;
+    size_t cur_col = (E->rx >= E->coloff) ? (E->rx - E->coloff + 1U) : 1U;
+    int flen = snprintf(footer, sizeof(footer),
+                        "\x1b[7m%s%s | %s\x1b[m\x1b[K\x1b[%zu;%zuH\x1b[?25h",
+                        E->filename != NULL ? E->filename : "[No Name]",
+                        E->dirty > 0 ? " (modified)" : "",
+                        E->statusmsg, cur_row, cur_col);
+    if (flen > 0) {
+        append_fmt(out, cap, &pos, footer, (size_t)flen);
+    }
+    return pos;
 }
