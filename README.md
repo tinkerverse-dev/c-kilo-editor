@@ -1,5 +1,8 @@
 # c-kilo-editor
 
+[![CI](https://github.com/tinkerverse-dev/c-kilo-editor/actions/workflows/ci.yml/badge.svg)](https://github.com/tinkerverse-dev/c-kilo-editor/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 A terminal text editor written in C11 using POSIX `termios` raw mode and ANSI VT100 escape sequences. Buffer editing, tab-aware cursor mapping, syntax highlighting, incremental search, viewport scrolling, and atomic file persistence are isolated from the interactive TTY loop so the entire editor core can be tested headlessly.
 
 ## Module Architecture
